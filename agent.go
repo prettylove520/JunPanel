@@ -16,6 +16,7 @@ type agentConfig struct{ State, Root, Caddy, Fragments, Socket, CaddyData string
 type agent struct {
 	cfg            agentConfig
 	docker         *dockerClient
+	imageChecks    imageCheckCache
 	jobs           *jobQueue
 	mu             sync.Mutex
 	metrics        *hostSampler

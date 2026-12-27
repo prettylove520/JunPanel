@@ -75,7 +75,7 @@ const routes = {
 // Sidebar menu, in 1Panel order. [group, label, icon, badge id]
 const menu = [
   ['overview', '概览', 'dashboard'],
-  ['apps', '应用商店', 'apps'],
+  ['apps', '应用商店', 'apps', 'app-update-badge'],
   ['sites', '网站', 'globe', 'site-badge'],
   ['databases', '数据库', 'database'],
   ['containers', '容器', 'box'],
@@ -159,9 +159,9 @@ function confirm(title, message, fn, danger = false) { const n = el('div'); n.ap
 async function mutation(path, data, method) { const result = await api(path, data, method); closeModal(); if (result && result.id && result.state) { toast('任务已开始'); showJob(result.id); } else { toast('操作已完成'); await render(); } return result; }
 function clearPage() { state.epoch++; state.timers.forEach(clearInterval); state.timers = []; if (state.socket) { state.socket.close(); state.socket = null; } }
 function interval(fn, ms) { state.timers.push(setInterval(() => { if (!document.hidden) fn().catch(e => { $('#connection-error').hidden = false; $('#connection-error').textContent = e.message; }); }, ms)); }
-function showLogin() { clearPage(); closeModal(); state.csrf = ''; $('#application').hidden = true; $('#login').hidden = false; }
+function showLogin() { clearPage(); clearTimeout(appUpdateTimer); showAppUpdates([]); closeModal(); state.csrf = ''; $('#application').hidden = true; $('#login').hidden = false; }
 function setSiteBadge(count) { const b = $('#site-badge'); b.hidden = count == null; b.textContent = count ?? ''; }
-async function enter(session) { Object.assign(state, session); $('#login').hidden = true; $('#application').hidden = false; $('#demo-banner').hidden = !state.demo; $('#current-user').textContent = state.user; $('#user-avatar').textContent = (state.user || 'J').slice(0, 1).toUpperCase(); $('#login-password').value = ''; try { const v = sessionStorage.getItem('junpanel-upgraded'); if (v) { sessionStorage.removeItem('junpanel-upgraded'); toast(`已升级到 v${v}`); } } catch {} await navigate(location.hash.slice(1).split('?')[0] || 'overview'); const currentCSRF=state.csrf; Promise.allSettled([api('/sites'),api('/apps'),api('/alerts'),api('/upgrade')]).then(([sites,apps,alerts,upgrade])=>{if(state.csrf!==currentCSRF)return;if(sites.status==='fulfilled'){state.sites=inventorySites(sites.value);setSiteBadge(sites.value.error?null:inventorySites(sites.value).length);}if(apps.status==='fulfilled')state.apps=apps.value;if(alerts.status==='fulfilled')setAlertBadge(alerts.value.active.length);if(upgrade.status==='fulfilled')setUpgradeBadge(upgrade.value.available?upgrade.value.latest.version:'');}); }
+async function enter(session) { Object.assign(state, session); $('#login').hidden = true; $('#application').hidden = false; $('#demo-banner').hidden = !state.demo; $('#current-user').textContent = state.user; $('#user-avatar').textContent = (state.user || 'J').slice(0, 1).toUpperCase(); $('#login-password').value = ''; try { const v = sessionStorage.getItem('junpanel-upgraded'); if (v) { sessionStorage.removeItem('junpanel-upgraded'); toast(`已升级到 v${v}`); } } catch {} await navigate(location.hash.slice(1).split('?')[0] || 'overview'); const currentCSRF=state.csrf; Promise.allSettled([api('/sites'),api('/apps'),api('/alerts'),api('/upgrade')]).then(([sites,apps,alerts,upgrade])=>{if(state.csrf!==currentCSRF)return;if(sites.status==='fulfilled'){state.sites=inventorySites(sites.value);setSiteBadge(sites.value.error?null:inventorySites(sites.value).length);}if(apps.status==='fulfilled'){state.apps=apps.value; showAppUpdates(apps.value);}if(alerts.status==='fulfilled')setAlertBadge(alerts.value.active.length);if(upgrade.status==='fulfilled')setUpgradeBadge(upgrade.value.available?upgrade.value.latest.version:'');}); }
 $('#login-form').onsubmit = async e => { e.preventDefault(); const b = $('#login-submit'); b.disabled = true; $('#login-error').textContent = ''; try { const r = await api('/login', { user: $('#login-user').value, password: $('#login-password').value, otp: $('#login-otp').value }); await enter(r); } catch(e) { $('#login-error').textContent = e.message; } finally { b.disabled = false; } };
 $('#show-password').onclick = () => { const i = $('#login-password'); i.type = i.type === 'password' ? 'text' : 'password'; };
 $('#logout').onclick = async () => { try { await api('/logout', {}); } finally { showLogin(); } };
@@ -197,7 +197,7 @@ function drawChrome() {
   document.body.dataset.route = state.route;
   $$('#nav .nav-link').forEach(n => { const active = n.dataset.group === group; n.classList.toggle('active', active); if (active) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current'); });
   const sub = $('#subnav'); sub.hidden = siblings.length < 2;
-  sub.replaceChildren(...siblings.map(s => { const b = el('button', `subnav-item${s === state.route ? ' active' : ''}`, routes[s][0]); b.type = 'button'; b.onclick = () => navigate(s); return b; }));
+  sub.replaceChildren(...siblings.map(s => { const b = el('button', `subnav-item${s === state.route ? ' active' : ''}`, routes[s][0]); if (s === 'installed') { b.id = 'installed-tab'; b.textContent = installedLabel(); } b.type = 'button'; b.onclick = () => navigate(s); return b; }));
   // With tabs the tab row names the page, so the h1 is kept for screen readers only.
   $('#page-title').textContent = label; $('#page-title').classList.toggle('sr-only', siblings.length > 1); $('#rename-host').hidden = true;
   $('#page-description').className = ''; $('#page-description').textContent = r[1]; $('#page-bar').classList.toggle('ov', state.route === 'overview');
@@ -484,7 +484,7 @@ function siteForm(site, app) {
   formModal(site?'编辑网站':'创建网站',[name,domains,kind,upstream,target,code,keep,authUser,authPass,authPass2,allow,compress,blocks,cache],'保存并应用',async()=>{const k=kind.val(),redirect=k==='redirect';if(!redirect&&authPass.input.value!==authPass2.input.value)throw new Error('两次输入的访问密码不一致，请点“显示”核对');await mutation('/sites',{id:site?.id || '',name:name.val(),domains:domains.val().split(/[\s,]+/).filter(Boolean),kind:k,upstream:k==='proxy'?upstream.val():'',target:redirect?target.val():'',permanent:code.input.value==='301',keep_path:keep.input.value==='1',auth_user:redirect?'':authUser.val(),auth_password:redirect?'':authPass.input.value,allow_ips:redirect?[]:allow.val().split(/[\s,]+/).filter(Boolean),no_compress:!redirect&&compress.input.value==='0',block_paths:redirect?[]:blocks.val().split(/\s+/).filter(Boolean),no_cache:!redirect&&cache.input.value==='1'});},{note:'面板会检查域名冲突，校验 Caddy 配置，再重载服务。失败时尝试还原本次配置。'+(site&&externalSite(site)?`网站文件在 ${site.root}，由它原有的部署方式管理，面板不管理也不备份其中的文件。`:'')});
 }
 async function appsPage() {
-  const [catalog,apps]=await Promise.all([api('/catalog'),api('/apps')]);state.catalog=catalog;state.apps=apps;const [detected,adoptable]=state.route==='apps'?await Promise.all([api('/apps/detected').catch(()=>[]),api('/apps/adoptable').catch(()=>[])]):[[],[]];const n=el('div');action(button('刷新',render,'secondary','refresh'));
+  const [catalog,apps]=await Promise.all([api('/catalog'),api('/apps')]);state.catalog=catalog;state.apps=apps;showAppUpdates(apps);const [detected,adoptable]=state.route==='apps'?await Promise.all([api('/apps/detected').catch(()=>[]),api('/apps/adoptable').catch(()=>[])]):[[],[]];const n=el('div');action(button('刷新',render,'secondary','refresh'));
   if(state.route==='apps') {
     n.append(note('第一次装应用？点卡片上的“教程”按钮，会列出从安装到使用的每一步。数据库凭据随机生成，保存在管理代理的私有目录。标有“可备份”的应用可以在“备份”页备份和恢复，升级前也会自动备份。'));
     const categories=['全部',...new Set(catalog.map(t=>t.category))];
@@ -493,7 +493,7 @@ async function appsPage() {
     const sites=(await api('/sites').catch(()=>({sites:[]}))).sites||[];
     const adoptables=await api('/apps/adoptable').catch(()=>[]);if(adoptables.length)n.append(adoptBox(adoptables));
     if(!apps.length&&!adoptables.length){const e=empty('还没有安装应用','到“全部应用”中选择一个开始部署。');e.append(button('去安装',()=>navigate('apps'),'primary'));n.append(e);}
-    const grid=el('div','installed-grid'),goneGrid=el('div','installed-grid');apps.forEach(a=>{const t=catalog.find(t=>t.key===a.template),card=el('section','installed-card'),head=el('div','installed-header'),name=el('div');name.append(el('h3','',a.name),el('small','muted',a.adopted?'接管的已有项目':(t?.name || a.template)));head.append(appLogo(t || {key:a.adopted?'':a.template,name:a.name}),name,tag(a.busy?'任务中':a.removed?'已卸载':a.docker_available===false?'状态未知':`${a.running || 0}/${a.containers || 0} 运行`,a.busy?'blue':a.removed?'':a.running?'ok':'warn'));card.append(head,el('div','installed-meta',`项目 ${a.project}${a.port?` · 本机端口 ${a.port}`:''}${a.adopted&&a.image?` · ${a.image}`:''}`));const bound=a.database||!a.port?[]:sites.filter(x=>x.kind==='proxy'&&x.upstream===`http://127.0.0.1:${a.port}`);if(bound.length){const d=el('div','installed-domains');d.append(el('small','muted','域名'));bound.forEach(x=>x.domains.forEach(dm=>d.append(link(`https://${dm}`,dm))));card.append(d);}if(a.last_error)card.append(el('p','error-text',a.last_error));const controls=el('div','installed-actions');if(a.adopted)controls.append(button('连接信息',()=>credentialForm(a),'quiet small'));else controls.append(button('连接信息',()=>credentialForm(a),'quiet small'),button('设置',()=>appSettings(a),'quiet small'),button('使用教程',()=>t?appGuide(t):toast('此应用没有教程',true),'quiet small'));if(a.adopted){if(a.port)controls.append(bound.length?button('更换域名',()=>siteForm(bound[0]),'quiet small'):button('绑定域名',()=>siteForm(null,a),'quiet small'));[['启动','start'],['停止','stop'],['重启','restart'],['取消接管','release']].forEach(([text,v])=>controls.append(button(text,()=>adoptedAction(a,v),'quiet small'+(v==='release'?' danger-text':''))));}else if(a.removed){controls.append(button('恢复部署',()=>appAction(a,'restore'),'quiet small'),button('彻底删除',()=>appAction(a,'purge',t),'quiet small danger-text'));}else{if(!a.database)controls.append(bound.length?button('更换域名',()=>siteForm(bound[0]),'quiet small'):button('绑定域名',()=>siteForm(null,a),'quiet small'));else controls.append(button('管理数据库',()=>navigate('databases'),'quiet small'));[['升级','upgrade'],['启动','start'],['停止','stop'],['重启','restart'],['重新部署','deploy'],['卸载','remove']].forEach(([text,v])=>controls.append(button(text,()=>appAction(a,v,t),'quiet small')));}$$('button',controls).forEach(b=>b.disabled=!!a.busy);card.append(controls);(a.removed?goneGrid:grid).append(card);});const gone=apps.filter(a=>a.removed);if(apps.length&&gone.length<apps.length)n.append(grid);if(gone.length){const d=el('details','gone-apps'),sum=el('summary','',`已卸载（${gone.length}）`);d.append(sum,el('p','muted gone-note','容器已移除，数据卷和连接信息仍保留，可以恢复部署；确认不再需要时点“彻底删除”。'),goneGrid);d.open=gone.length===apps.length;n.append(d);}if(apps.some(a=>a.adopted))n.append(note('“接管”的项目只提供启动、停止、重启、绑定域名和取消接管；它的容器、数据和 compose 文件都由你自己管理，取消接管不会改动它们。'));if(apps.length)n.append(note('“重新部署”使用本地已有镜像；“升级”会拉取镜像的最新版本并重建容器。'));
+    const grid=el('div','installed-grid'),goneGrid=el('div','installed-grid');apps.forEach(a=>{const t=catalog.find(t=>t.key===a.template),card=el('section','installed-card'),head=el('div','installed-header'),name=el('div');name.append(el('h3','',a.name),el('small','muted',a.adopted?'接管的已有项目':(t?.name || a.template)));const update=el('span');update.dataset.appUpdate=a.id;paintAppUpdate(update,a.update_status);name.append(update);head.append(appLogo(t || {key:a.adopted?'':a.template,name:a.name}),name,tag(a.busy?'任务中':a.removed?'已卸载':a.docker_available===false?'状态未知':`${a.running || 0}/${a.containers || 0} 运行`,a.busy?'blue':a.removed?'':a.running?'ok':'warn'));card.append(head,el('div','installed-meta',`项目 ${a.project}${a.port?` · 本机端口 ${a.port}`:''}${a.adopted&&a.image?` · ${a.image}`:''}`));const bound=a.database||!a.port?[]:sites.filter(x=>x.kind==='proxy'&&x.upstream===`http://127.0.0.1:${a.port}`);if(bound.length){const d=el('div','installed-domains');d.append(el('small','muted','域名'));bound.forEach(x=>x.domains.forEach(dm=>d.append(link(`https://${dm}`,dm))));card.append(d);}if(a.last_error)card.append(el('p','error-text',a.last_error));const controls=el('div','installed-actions');if(a.adopted)controls.append(button('连接信息',()=>credentialForm(a),'quiet small'));else controls.append(button('连接信息',()=>credentialForm(a),'quiet small'),button('设置',()=>appSettings(a),'quiet small'),button('使用教程',()=>t?appGuide(t):toast('此应用没有教程',true),'quiet small'));if(a.adopted){if(a.port)controls.append(bound.length?button('更换域名',()=>siteForm(bound[0]),'quiet small'):button('绑定域名',()=>siteForm(null,a),'quiet small'));[['启动','start'],['停止','stop'],['重启','restart'],['取消接管','release']].forEach(([text,v])=>controls.append(button(text,()=>adoptedAction(a,v),'quiet small'+(v==='release'?' danger-text':''))));}else if(a.removed){controls.append(button('恢复部署',()=>appAction(a,'restore'),'quiet small'),button('彻底删除',()=>appAction(a,'purge',t),'quiet small danger-text'));}else{if(!a.database)controls.append(bound.length?button('更换域名',()=>siteForm(bound[0]),'quiet small'):button('绑定域名',()=>siteForm(null,a),'quiet small'));else controls.append(button('管理数据库',()=>navigate('databases'),'quiet small'));[['升级','upgrade'],['启动','start'],['停止','stop'],['重启','restart'],['重新部署','deploy'],['卸载','remove']].forEach(([text,v])=>controls.append(button(text,()=>appAction(a,v,t),'quiet small')));}$$('button',controls).forEach(b=>b.disabled=!!a.busy);card.append(controls);(a.removed?goneGrid:grid).append(card);});const gone=apps.filter(a=>a.removed);if(apps.length&&gone.length<apps.length)n.append(grid);if(gone.length){const d=el('details','gone-apps'),sum=el('summary','',`已卸载（${gone.length}）`);d.append(sum,el('p','muted gone-note','容器已移除，数据卷和连接信息仍保留，可以恢复部署；确认不再需要时点“彻底删除”。'),goneGrid);d.open=gone.length===apps.length;n.append(d);}if(apps.some(a=>a.adopted))n.append(note('“接管”的项目只提供启动、停止、重启、绑定域名和取消接管；它的容器、数据和 compose 文件都由你自己管理，取消接管不会改动它们。'));if(apps.length)n.append(note('“重新部署”使用本地已有镜像；“升级”会拉取镜像的最新版本并重建容器。'));
   }return n;
 }
 // A step-by-step guide: the common steps first, then the app's own.
@@ -1251,6 +1251,41 @@ async function certsPage() {
   const t = table(['域名', '签发者', '到期时间', '剩余', '状态']);
   certs.certificates.forEach(c => cells(t.body, c.name, c.issuer, date(c.not_after), c.days_left < 0 ? '已过期' : `${c.days_left} 天`, tag(c.days_left < 0 ? '已过期' : c.warn ? '即将到期' : '正常', c.warn || c.days_left < 0 ? 'bad' : 'ok')));
   n.append(t.n); return n;
+}
+let appUpdateTimer, appUpdateCount = 0;
+function installedLabel() {
+  return appUpdateCount ? `已安装（${appUpdateCount} 可更新）` : '已安装';
+}
+function paintAppUpdate(node, status) {
+  const label = { available: '可更新', checking: '检查更新中', unknown: '更新检查失败' }[status];
+  node.hidden = !label;
+  node.textContent = label || '';
+  node.className = status === 'available' ? 'tag blue' : status === 'unknown' ? 'tag warn' : 'muted';
+}
+function showAppUpdates(apps) {
+  clearTimeout(appUpdateTimer);
+  const statuses = new Map(apps.map(a => [a.id, a.update_status]));
+  appUpdateCount = apps.filter(a => a.update_status === 'available').length;
+  const badge = $('#app-update-badge'), tab = $('#installed-tab');
+  badge.hidden = !appUpdateCount;
+  badge.textContent = appUpdateCount || '';
+  badge.title = `${appUpdateCount} 个应用可更新`;
+  if (tab) tab.textContent = installedLabel();
+  $$('[data-app-update]').forEach(n => paintAppUpdate(n, statuses.get(n.dataset.appUpdate)));
+  if (!apps.length || state.demo) return;
+  const csrf = state.csrf;
+  async function refreshUpdates() {
+    if (state.csrf !== csrf) return;
+    if (!document.hidden) {
+      try {
+        const rows = await api('/apps');
+        if (state.csrf === csrf) showAppUpdates(rows);
+        return;
+      } catch { /* Retry after a temporary connection failure. */ }
+    }
+    if (state.csrf === csrf) appUpdateTimer = setTimeout(refreshUpdates, 30000);
+  }
+  appUpdateTimer = setTimeout(refreshUpdates, apps.some(a => a.update_status === 'checking') ? 3000 : 300000);
 }
 function setUpgradeBadge(ver) {
   const b = $('#upgrade-badge'); if (b) { b.hidden = !ver; b.textContent = ver ? '新' : ''; }

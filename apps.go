@@ -350,7 +350,10 @@ func (a *agent) appList(w http.ResponseWriter, r *http.Request) error {
 	}
 	public := publicApps(rows)
 	containers, de := a.docker.list()
-	for _, p := range public {
+	for i, p := range public {
+		if app := rows[i]; !app.Removed && !app.Adopted && !app.Busy {
+			p["update_status"] = a.appUpdateStatus(app, containers)
+		}
 		total, running := 0, 0
 		for _, c := range containers {
 			if c.Project == p["project"] {
