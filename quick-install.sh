@@ -6,8 +6,8 @@ main() (
   set -Eeuo pipefail
   umask 077
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-  local version=1.6.2
-  local expected=09ac7ce9516d2f5075d4dec6e12f2b9b099365b9caa8c2772a7814e9aa22c805
+  local version=1.6.3
+  local expected=167bee5453a9f3bb88304abb9e0698e62c06c9046b03ec1420c89126ba529ed6
   local public_ref=dfca8704170deed924ae00f0e0609c7e3b637670
   local public_hash=a10426f7c68355a7807fcecb147137ecdff9e2e57f0edd4c64122ea1e813bc2b
   local archive="JunPanel-$version-linux.tar.gz"
