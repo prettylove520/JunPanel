@@ -101,6 +101,7 @@ func (d *dockerClient) call(method, path string, value any) ([]byte, error) {
 }
 
 type container struct {
+	imageID   string
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Image     string     `json:"image"`
@@ -126,6 +127,7 @@ func (d *dockerClient) list() ([]container, error) {
 		return nil, e
 	}
 	var rows []struct {
+		ImageID              string
 		Id                   string
 		Names                []string
 		Image, State, Status string
@@ -149,6 +151,7 @@ func (d *dockerClient) list() ([]container, error) {
 			name = strings.TrimPrefix(row.Names[0], "/")
 		}
 		c := container{ID: row.Id, Name: name, Image: row.Image, State: row.State, Status: row.Status, Project: row.Labels["com.docker.compose.project"], Service: row.Labels["com.docker.compose.service"], Protected: strings.EqualFold(row.Labels["junpanel.protected"], "true"), Oneoff: strings.EqualFold(row.Labels["com.docker.compose.oneoff"], "true"), Stack: row.Labels["junpanel.stack"], Ports: []portInfo{}}
+		c.imageID = row.ImageID
 		for _, p := range row.Ports {
 			c.Ports = append(c.Ports, portInfo{p.IP, p.PublicPort, p.PrivatePort, p.Type})
 		}
